@@ -1,0 +1,79 @@
+name: Release
+
+# 触发条件：推送形如 v1.0.0 的 tag 时自动运行
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'   # 匹配 v0.1.0, v1.2.3, v2.0.0-beta 等
+
+# 可选：在 GitHub 页面手动触发（无需 tag）
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # macOS (Apple Silicon + Intel 通吃的 universal binary)
+          - platform: macos-latest
+            args: '--target universal-apple-darwin'
+            artifact-name: macos
+
+          # Windows x64
+          - platform: windows-latest
+            args: ''
+            artifact-name: windows
+
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      # 1. 拉代码
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # 2. 安装 Node.js
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # 3. 安装 Rust（macOS universal 需要两个 target）
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      # 4. 缓存 Rust 编译产物（大幅加速后续构建）
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      # 5. 安装 npm 依赖（含 postinstall 下载 feishu2md binary）
+      - name: Install dependencies
+        run: npm ci
+
+      # 6. 下载 feishu2md binary（tauri:build 的 pre-script 会再跑一次，这里显式写方便调试）
+      - name: Download feishu2md binary
+        run: node scripts/download-tauri-feishu2md.js
+
+      # 7. 构建 Tauri app
+      - name: Build Tauri app
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}        # tag 名，如 v0.1.0
+          releaseName: 'Feishu2MD Exporter ${{ github.ref_name }}'
+          releaseBody: |
+            ## 下载
+            - **macOS**：下载 `.dmg` 文件，打开后拖入 Applications
+            - **Windows**：下载 `.msi`（推荐）或 `.exe` 安装包
+          releaseDraft: true       # 先存草稿，review 后手动发布
+          prerelease: false
+          args: ${{ matrix.args }}
