@@ -146,7 +146,7 @@ export default function App() {
   });
   const [renameToHeading, setRenameToHeading] = useState(() => {
     const saved = localStorage.getItem('feishu2md_rename_to_heading');
-    return saved !== null ? saved === 'true' : false;
+    return saved !== null ? saved === 'true' : true;
   });
   const [imageFolder, setImageFolder] = useState(() => {
     return localStorage.getItem('feishu2md_image_folder') || 'static';
