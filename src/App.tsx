@@ -54,7 +54,16 @@ const translations = {
     helpIntro: 'Welcome! First time here? Follow these steps to configure the app:',
     helpStep1Title: '1. Get App Credentials',
     helpStep1Desc: (
-      <>Log in to <a href="https://open.feishu.cn/app" target="_blank" rel="noreferrer" className="text-blue-600 dark:text-blue-400 hover:underline">Feishu Developer Console</a>, Create Custom App, and go to "Permissions & Scopes". Add the following <strong>Tenant token</strong> permissions: <code>docx:document:readonly</code>, <code>docs:document.media:download</code>, <code>drive:drive:readonly</code>, <code>wiki:wiki:readonly</code>. After publishing the version, find your APP ID and APP SECRET in "Credentials & Basic Info" and paste them here.</>
+      <>
+        Log in to <a href="https://open.feishu.cn/app" target="_blank" rel="noreferrer" className="text-blue-600 dark:text-blue-400 hover:underline">Feishu Developer Console</a>, Create Custom App, and go to "Permissions & Scopes". Add the following <strong>Tenant token</strong> permissions:
+        <div className="flex flex-col gap-1.5 my-3 font-mono text-xs bg-slate-50 dark:bg-slate-950/50 p-3 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200">
+          <span>docx:document:readonly</span>
+          <span>docs:document.media:download</span>
+          <span>drive:drive:readonly</span>
+          <span>wiki:wiki:readonly</span>
+        </div>
+        After publishing the version, find your APP ID and APP SECRET in "Credentials & Basic Info" and paste them here.
+      </>
     ),
     helpStep2Title: '2. Document Permissions',
     helpStep2Desc: 'Make sure the Feishu document, folder, or wiki you want to export has link sharing turned on ("Anyone with the link can view").',
@@ -107,7 +116,16 @@ const translations = {
     helpIntro: '欢迎！第一次使用？请按照以下步骤完成配置：',
     helpStep1Title: '1. 获取应用凭证',
     helpStep1Desc: (
-      <>登录<a href="https://open.feishu.cn/app" target="_blank" rel="noreferrer" className="text-blue-600 dark:text-blue-400 hover:underline">飞书开发者后台</a>，创建企业自建应用，并进入“权限管理”页面。开通以下<strong>应用身份</strong>权限：<code>docx:document:readonly</code>, <code>docs:document.media:download</code>, <code>drive:drive:readonly</code>, <code>wiki:wiki:readonly</code>。创建版本并发布后，在“凭证与基础信息”中找到您的 APP ID 和 APP SECRET 并填入设置中。</>
+      <>
+        登录<a href="https://open.feishu.cn/app" target="_blank" rel="noreferrer" className="text-blue-600 dark:text-blue-400 hover:underline">飞书开发者后台</a>，创建企业自建应用，并进入“权限管理”页面。开通以下<strong>应用身份</strong>权限：
+        <div className="flex flex-col gap-1.5 my-3 font-mono text-xs bg-slate-50 dark:bg-slate-950/50 p-3 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200">
+          <span>docx:document:readonly</span>
+          <span>docs:document.media:download</span>
+          <span>drive:drive:readonly</span>
+          <span>wiki:wiki:readonly</span>
+        </div>
+        创建版本并发布后，在“凭证与基础信息”中找到您的 APP ID 和 APP SECRET 并填入设置中。
+      </>
     ),
     helpStep2Title: '2. 文档权限',
     helpStep2Desc: '请确保你要导出的飞书文档、文件夹或知识库开启了“互联网上获得链接的人可阅读”权限。',
@@ -328,7 +346,7 @@ export default function App() {
                   </p>
                   <div className="space-y-2">
                     <h3 className="font-semibold text-slate-800 dark:text-slate-200">{t.helpStep1Title}</h3>
-                    <p className="text-slate-600 dark:text-slate-400 leading-relaxed">{t.helpStep1Desc}</p>
+                    <div className="text-slate-600 dark:text-slate-400 leading-relaxed">{t.helpStep1Desc}</div>
                   </div>
                   <div className="space-y-2">
                     <h3 className="font-semibold text-slate-800 dark:text-slate-200">{t.helpStep2Title}</h3>
