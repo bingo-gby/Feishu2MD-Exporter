@@ -53,10 +53,7 @@ pub fn process_markdown_output(out_dir: &Path, options: &PostProcessOptions) -> 
     )?;
 
     if options.image_folder != detected_static_name {
-        let global_static_dir = out_dir.join(&detected_static_name);
-        if global_static_dir.exists() {
-            fs::remove_dir_all(global_static_dir).map_err(|error| error.to_string())?;
-        }
+        cleanup_old_static_dirs(out_dir, &detected_static_name)?;
     }
 
     Ok(())
@@ -102,6 +99,63 @@ fn detect_static_folder(out_dir: &Path) -> String {
         }
     }
     "static".to_string()
+}
+
+fn contains_markdown_files(dir: &Path) -> bool {
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if contains_markdown_files(&path) {
+                    return true;
+                }
+            } else if path.extension().and_then(|e| e.to_str()) == Some("md") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn cleanup_old_static_dirs(dir: &Path, detected_static_name: &str) -> Result<(), String> {
+    if !dir.exists() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(dir).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let path = entry.path();
+        if path.is_dir() {
+            if entry.file_name() == detected_static_name {
+                if !contains_markdown_files(&path) {
+                    let _ = fs::remove_dir_all(&path);
+                } else {
+                    cleanup_old_static_dirs(&path, detected_static_name)?;
+                }
+            } else {
+                cleanup_old_static_dirs(&path, detected_static_name)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn find_file_recursively(dir: &Path, filename: &str) -> Option<PathBuf> {
+    if !dir.exists() {
+        return None;
+    }
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if let Some(found) = find_file_recursively(&path, filename) {
+                    return Some(found);
+                }
+            } else if entry.file_name() == filename {
+                return Some(path);
+            }
+        }
+    }
+    None
 }
 
 fn collect_file_mappings(
@@ -331,12 +385,21 @@ fn fix_image_path(
         out_dir.join(detected_static_name).join(&filename),
     ];
 
-    if let Some(source) = source_candidates
-        .iter()
-        .find(|path| path.exists() && path.is_file())
-    {
+    let mut found_source = None;
+    for candidate in &source_candidates {
+        if candidate.exists() && candidate.is_file() {
+            found_source = Some(candidate.clone());
+            break;
+        }
+    }
+
+    if found_source.is_none() {
+        found_source = find_file_recursively(out_dir, &filename);
+    }
+
+    if let Some(source) = found_source {
         let destination = local_static_dir.join(&filename);
-        if canonical_or_original(source) != canonical_or_original(&destination) {
+        if canonical_or_original(&source) != canonical_or_original(&destination) {
             fs::copy(source, destination).map_err(|error| error.to_string())?;
         }
     }

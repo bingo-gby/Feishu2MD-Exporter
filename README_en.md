@@ -34,7 +34,7 @@ You need Feishu API credentials to let the app read your documents.
 
 ### 2. Exporting
 1. Make sure the document, folder, or wiki has link sharing turned on ("Anyone with the link can view").
-2. Copy the URL. (For Wikis, use the URL from the wiki settings page).
+2. Copy the URL. (For Wikis, click "Share wiki space" and copy the share link).
 3. Paste the URL into the app and click export. By default, files are saved to your Downloads folder, but you can choose a different location.
 
 ## Development

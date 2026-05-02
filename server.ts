@@ -110,11 +110,11 @@ app.post('/api/export', async (req, res) => {
       // Step 2: Download document using spawn for real-time logs
       const args = ['dl', '-o', outDir];
       const isFolder = url.includes('/folder/');
-      const isWikiSettings = url.includes('/wiki/settings');
+      const isWikiSettings = url.includes('/wiki/settings') || url.includes('/wiki/space');
       const isWikiPage = !isWikiSettings && url.includes('/wiki/');
 
       if (isWikiPage) {
-        emitter.emit('error', '知识库导出需要使用"知识库设置"页面的链接，而非普通文章链接。\n请在飞书打开知识库 → 点击右上角 "···" → 设置 → 复制浏览器地址栏中的链接（格式为 /wiki/settings/XXXXXXXX）。');
+        emitter.emit('error', '知识库导出需要使用知识库分享链接，而非其中的单篇文章链接。\n请在飞书打开知识库 → 点击左下角 "分享知识库" → 开启"将知识库发布到互联网" → 复制链接（格式为 /wiki/space/XXXXXXXX）。');
         return;
       }
 
@@ -123,7 +123,12 @@ app.post('/api/export', async (req, res) => {
       } else if (isWikiSettings) {
         args.push('--wiki');
       }
-      args.push(url);
+      
+      let finalUrl = url;
+      if (finalUrl.includes('/wiki/space/')) {
+        finalUrl = finalUrl.replace('/wiki/space/', '/wiki/settings/');
+      }
+      args.push(finalUrl);
 
       await new Promise((resolve, reject) => {
         const child = spawn(feishu2mdPath, args, { 
@@ -209,6 +214,22 @@ app.post('/api/export', async (req, res) => {
             break;
           }
         }
+        
+        function findFileRecursively(dir: string, filename: string): string | null {
+          if (!fs.existsSync(dir)) return null;
+          const files = fs.readdirSync(dir);
+          for (const file of files) {
+            const fullPath = path.join(dir, file);
+            if (fs.statSync(fullPath).isDirectory()) {
+              const found = findFileRecursively(fullPath, filename);
+              if (found) return found;
+            } else if (file === filename) {
+              return fullPath;
+            }
+          }
+          return null;
+        }
+        
         emitter.emit('log', `📂 Detected source image folder: ${detectedStaticName}`);
 
         // Pass 2: Process files
@@ -277,6 +298,13 @@ app.post('/api/export', async (req, res) => {
                   if (!fs.existsSync(srcPath) || fs.statSync(srcPath).isDirectory()) {
                     srcPath = path.join(globalStaticDir, filename);
                   }
+                  // 4. Fallback: Search recursively in outDir
+                  if (!fs.existsSync(srcPath) || fs.statSync(srcPath).isDirectory()) {
+                    const found = findFileRecursively(outDir, filename);
+                    if (found) {
+                      srcPath = found;
+                    }
+                  }
                   
                   // If we found the source, copy it to local static dir
                   if (fs.existsSync(srcPath) && !fs.statSync(srcPath).isDirectory()) {
@@ -338,14 +366,43 @@ app.post('/api/export', async (req, res) => {
         // Clean up the original global static folder if we used a custom name
         // (Since all required images have been copied to their respective local folders)
         if (imageFolder !== detectedStaticName) {
-          const globalStaticDir = path.join(outDir, detectedStaticName);
-          if (fs.existsSync(globalStaticDir)) {
+          function containsMarkdownFiles(dir: string): boolean {
             try {
-              fs.rmSync(globalStaticDir, { recursive: true, force: true });
-            } catch (e) {
-              console.error(`Failed to cleanup original static dir: ${globalStaticDir}`, e);
+              if (!fs.existsSync(dir)) return false;
+              const files = fs.readdirSync(dir);
+              for (const file of files) {
+                const fullPath = path.join(dir, file);
+                if (fs.statSync(fullPath).isDirectory()) {
+                  if (containsMarkdownFiles(fullPath)) return true;
+                } else if (file.toLowerCase().endsWith('.md')) {
+                  return true;
+                }
+              }
+            } catch (e) {}
+            return false;
+          }
+
+          function cleanupOldStaticDirs(dir: string) {
+            if (!fs.existsSync(dir)) return;
+            const files = fs.readdirSync(dir);
+            for (const file of files) {
+              const fullPath = path.join(dir, file);
+              if (fs.statSync(fullPath).isDirectory()) {
+                if (file === detectedStaticName) {
+                  if (!containsMarkdownFiles(fullPath)) {
+                    try {
+                      fs.rmSync(fullPath, { recursive: true, force: true });
+                    } catch (e) {}
+                  } else {
+                    cleanupOldStaticDirs(fullPath);
+                  }
+                } else {
+                  cleanupOldStaticDirs(fullPath);
+                }
+              }
             }
           }
+          cleanupOldStaticDirs(outDir);
         }
       } catch (e) {
         emitter.emit('log', `⚠️ Warning: Failed to process markdown files: ${e}`);

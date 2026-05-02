@@ -37,7 +37,7 @@ const translations = {
     docUrl: 'Document URL',
     docUrlSupport: 'Supports single docs, folders, and wiki spaces.',
     docUrlPlaceholder: 'https://domain.feishu.cn/docx/...',
-    docUrlHelp: 'Ensure the document is set to "Anyone with the link can view". To export an entire wiki space, use the wiki Settings page URL instead of a single article URL. (e.g. https://domain.feishu.cn/wiki/settings/1234567890123456789)',
+    docUrlHelp: 'Ensure the document is set to "Anyone with the link can view". To export an entire wiki space, click "Share wiki space", turn on "Publish to the web", and copy that share link. (e.g. https://domain.feishu.cn/wiki/space/1234567890123456789)',
     exporting: 'Exporting...',
     exportBtn: 'Export to Markdown',
     successMsg: 'Export successful! Your download should begin shortly.',
@@ -59,7 +59,7 @@ const translations = {
     helpStep2Title: '2. Document Permissions',
     helpStep2Desc: 'Make sure the Feishu document, folder, or wiki you want to export has link sharing turned on ("Anyone with the link can view").',
     helpStep3Title: '3. Start Exporting',
-    helpStep3Desc: 'Copy the URL of the document, folder, or wiki and paste it into the main page to export. Note: For wikis, you need to get the URL of the wiki settings page.',
+    helpStep3Desc: 'Copy the URL of the document, folder, or wiki and paste it into the main page to export. Note: For wikis, you need to click "Share wiki space" and get the share link.',
     readHelpPrompt: 'First time using? Please read the Help Manual to get started!',
   },
   zh: {
@@ -90,7 +90,7 @@ const translations = {
     docUrl: '文档链接',
     docUrlSupport: '支持单篇文档、文件夹和知识库。',
     docUrlPlaceholder: 'https://domain.feishu.cn/docx/...',
-    docUrlHelp: '请确保文档权限已设置为“互联网获得链接的人可阅读”。导出整个知识库时，请使用知识库设置页面的链接，而非知识库内单篇文章的链接。（例：https://domain.feishu.cn/wiki/settings/1234567890123456789）',
+    docUrlHelp: '请确保文档权限已设置为“互联网获得链接的人可阅读”。导出整个知识库时，请点击“分享知识库” -> “将知识库发布到互联网” 并复制该分享链接，而非其中的单篇文章链接。（例：https://domain.feishu.cn/wiki/space/1234567890123456789）',
     exporting: '导出中...',
     exportBtn: '导出为 Markdown',
     successMsg: '导出成功！您的下载即将开始。',
@@ -112,7 +112,7 @@ const translations = {
     helpStep2Title: '2. 文档权限',
     helpStep2Desc: '请确保你要导出的飞书文档、文件夹或知识库开启了“互联网上获得链接的人可阅读”权限。',
     helpStep3Title: '3. 开始导出',
-    helpStep3Desc: '复制文档、文件夹或知识库的 URL。注意：知识库需要获取设置页面的 URL。',
+    helpStep3Desc: '复制文档、文件夹或知识库的 URL。注意：知识库需要点击“分享知识库”并获取分享链接。',
     readHelpPrompt: '首次使用？强烈建议您先阅读帮助手册完成配置！',
   }
 };

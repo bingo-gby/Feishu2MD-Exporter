@@ -107,7 +107,7 @@ fn classify_url(url: &str) -> UrlMode {
     if url.contains("/folder/") {
         return UrlMode::Folder;
     }
-    if url.contains("/wiki/settings/") || url.contains("/wiki/settings") {
+    if url.contains("/wiki/settings") || url.contains("/wiki/space") {
         return UrlMode::Wiki;
     }
     if url.contains("/wiki/") {
@@ -135,7 +135,7 @@ fn start_desktop_export(
     let url_mode = classify_url(&request.url);
     if url_mode == UrlMode::WikiPage {
         return Err(
-            "知识库导出需要使用\"知识库设置\"页面的链接，而非普通文章链接。\n请在飞书打开知识库 → 点击右上角 \"···\" → 设置 → 复制浏览器地址栏中的链接（格式为 /wiki/settings/XXXXXXXX）。".to_string()
+            "知识库导出需要使用知识库分享链接，而非其中的单篇文章链接。\n请在飞书打开知识库 → 点击左下角 \"分享知识库\" → 开启\"将知识库发布到互联网\" → 复制链接（格式为 /wiki/space/XXXXXXXX）。".to_string()
         );
     }
 
@@ -240,7 +240,11 @@ fn run_export_pipeline(
         _ => {}
     }
 
-    download_command.arg(&request.url);
+    let mut final_url = request.url.clone();
+    if final_url.contains("/wiki/space/") {
+        final_url = final_url.replace("/wiki/space/", "/wiki/settings/");
+    }
+    download_command.arg(&final_url);
     run_command_streaming(app, task_id, "download", &mut download_command)?;
 
     emit_log(app, task_id, "Processing markdown files...")?;
