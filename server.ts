@@ -8,6 +8,7 @@ import archiver from 'archiver';
 import { v4 as uuidv4 } from 'uuid';
 import dotenv from 'dotenv';
 import { EventEmitter } from 'events';
+import https from 'https';
 
 dotenv.config();
 
@@ -23,6 +24,201 @@ app.get('/api/config', (req, res) => {
   });
 });
 
+// ============================================================
+// Feishu API helpers (for fallback when feishu2md fails)
+// ============================================================
+const FEISHU_BASE = 'https://open.feishu.cn/open-apis';
+
+async function feishuApiRequest(method: string, apiPath: string, token: string, body?: any, params?: Record<string, string>): Promise<any> {
+  const url = new URL(`${FEISHU_BASE}${apiPath}`);
+  if (params) {
+    Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
+  }
+  const headers: Record<string, string> = { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' };
+  console.log('[DEBUG] API request:', method, url.toString());
+  const resp = await fetch(url.toString(), { method, headers, body: body ? JSON.stringify(body) : undefined });
+  const data = await resp.json();
+  console.log('[DEBUG] API response status:', resp.status, 'code:', (data as any)?.code);
+  return data;
+}
+
+async function getAppAccessToken(appId: string, appSecret: string): Promise<string> {
+  console.log('[DEBUG] getAppAccessToken called with appId:', appId ? `${appId.substring(0, 10)}...` : 'NULL');
+  try {
+    const resp = await fetch(`${FEISHU_BASE}/auth/v3/app_access_token/internal`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ app_id: appId, app_secret: appSecret }),
+    });
+    const data = await resp.json() as any;
+    console.log('[DEBUG] token response:', JSON.stringify(data).substring(0, 200));
+    return data.app_access_token;
+  } catch (e: any) {
+    console.log('[DEBUG] getAppAccessToken error:', e.message);
+    return '';
+  }
+}
+
+interface WikiDoc {
+  objToken: string;
+  title: string;
+  type: string;
+  path: string;
+}
+
+async function listWikiDocs(token: string, spaceId: string, parentNode?: string, prefix = ''): Promise<WikiDoc[]> {
+  const docs: WikiDoc[] = [];
+  let pageToken = '';
+  while (true) {
+    const params: Record<string, string> = { page_size: '50' };
+    if (parentNode) params.parent_node_token = parentNode;
+    if (pageToken) params.page_token = pageToken;
+    const data = await feishuApiRequest('GET', `/wiki/v2/spaces/${spaceId}/nodes`, token, undefined, params);
+    console.log('[DEBUG] listWikiDocs response:', JSON.stringify(data).substring(0, 500));
+    if (data.code !== 0) break;
+    const nodes = data.data?.items || [];
+    for (const n of nodes) {
+      const objToken = n.obj_token || '';
+      const title = n.title || 'untitled';
+      const objType = n.obj_type || '';
+      const nodeToken = n.node_token || '';
+      const cur = prefix ? `${prefix}/${title}` : title;
+      if ((objType === 'docx' || objType === 'doc') && objToken) {
+        docs.push({ objToken, title, type: objType, path: cur });
+      }
+      const children = await listWikiDocs(token, spaceId, nodeToken, cur);
+      docs.push(...children);
+    }
+    if (!data.data?.has_more) break;
+    pageToken = data.data?.page_token || '';
+  }
+  return docs;
+}
+
+interface ApiDocResult {
+  markdown: string;
+  imageTokens: string[];
+}
+
+async function downloadDocViaApi(token: string, docId: string, title: string): Promise<ApiDocResult | null> {
+  const allBlocks: any[] = [];
+  let pageToken = '';
+  while (true) {
+    const params: Record<string, string> = { page_size: '500', document_revision_id: '-1' };
+    if (pageToken) params.page_token = pageToken;
+    const data = await feishuApiRequest('GET', `/docx/v1/documents/${docId}/blocks`, token, undefined, params);
+    if (data.code !== 0) return null;
+    allBlocks.push(...(data.data?.items || []));
+    if (!data.data?.has_more) break;
+    pageToken = data.data?.page_token || '';
+  }
+  if (!allBlocks.length) return null;
+
+  const blockMap = new Map(allBlocks.map((b: any) => [b.block_id, b]));
+  const ordered: any[] = [];
+  const walk = (bid: string) => {
+    const b = blockMap.get(bid);
+    if (!b) return;
+    ordered.push(b);
+    for (const cid of b.children || []) walk(cid);
+  };
+  walk(allBlocks[0].block_id);
+
+  const imageTokens: string[] = [];
+  const lines = [`# ${title}`, ''];
+  for (const b of ordered) {
+    lines.push(...blockToMdLines(b));
+    if (b.block_type === 19 && b.image?.token) {
+      imageTokens.push(b.image.token);
+    }
+  }
+  return { markdown: lines.join('\n'), imageTokens };
+}
+
+async function downloadImage(token: string, imageToken: string, savePath: string): Promise<boolean> {
+  try {
+    const resp = await fetch(`https://open.feishu.cn/open-apis/drive/v1/medias/${imageToken}/download`, {
+      headers: { 'Authorization': `Bearer ${token}` },
+    });
+    if (!resp.ok) return false;
+    const buffer = Buffer.from(await resp.arrayBuffer());
+    fs.mkdirSync(path.dirname(savePath), { recursive: true });
+    fs.writeFileSync(savePath, buffer);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function runFeishu2md(feishu2mdPath: string, docUrl: string, outDir: string, tempDir: string, timeoutMs: number, emitter?: EventEmitter): Promise<boolean> {
+  return new Promise((resolve) => {
+    const args = ['dl', '-o', outDir, docUrl];
+    const child = spawn(feishu2mdPath, args, {
+      cwd: outDir,
+      env: { ...process.env, HOME: tempDir, XDG_CONFIG_HOME: tempDir },
+    });
+
+    const killTimer = setTimeout(() => {
+      child.kill('SIGKILL');
+      emitter?.emit('log', '  ⏰ feishu2md timeout');
+    }, timeoutMs);
+
+    let stderr = '';
+    child.stdout.on('data', () => {});
+    child.stderr.on('data', (data) => { stderr += data.toString(); });
+
+    child.on('close', (code) => {
+      clearTimeout(killTimer);
+      if (code !== 0 && stderr) {
+        emitter?.emit('log', `  ⚠️ feishu2md error: ${stderr.trim().split('\n')[0]}`);
+      }
+      resolve(code === 0);
+    });
+  });
+}
+
+function extractText(elements: any[]): string {
+  return elements.map(el => {
+    const tr = el.text_run || {};
+    let content = tr.content || '';
+    const style = tr.text_element_style || {};
+    if (style.bold) content = `**${content}**`;
+    if (style.italic) content = `*${content}*`;
+    if (style.inline_code) content = `\`${content}\``;
+    const link = style.link;
+    if (link?.url) content = `[${content}](${decodeURIComponent(link.url)})`;
+    return content;
+  }).join('');
+}
+
+function blockToMdLines(block: any): string[] {
+  const bt = block.block_type;
+  const headingMap: Record<number, string> = { 3: 'heading1', 4: 'heading2', 5: 'heading3', 6: 'heading4', 7: 'heading5', 8: 'heading6' };
+  const prefixMap: Record<number, string> = { 3: '#', 4: '##', 5: '###', 6: '####', 7: '#####', 8: '######' };
+
+  if (bt === 2) return [extractText(block.text?.elements || [])];
+  if (headingMap[bt]) return [`${prefixMap[bt]} ${extractText(block[headingMap[bt]]?.elements || [])}`];
+  if (bt === 12) return [`- ${extractText(block.bullet?.elements || [])}`];
+  if (bt === 13) return [`1. ${extractText(block.ordered?.elements || [])}`];
+  if (bt === 14) {
+    const langMap: Record<number, string> = { 15: 'c', 16: 'cpp', 20: 'java', 21: 'javascript', 22: 'python', 25: 'rust', 29: 'shell', 30: 'sql', 32: 'typescript' };
+    const lang = langMap[block.code?.style?.language] || '';
+    return [`\`\`\`${lang}`, extractText(block.code?.elements || []), '```'];
+  }
+  if (bt === 15) return [`> ${extractText(block.quote?.elements || [])}`];
+  if (bt === 17) {
+    const done = block.todo?.style?.done ? 'x' : ' ';
+    return [`- [${done}] ${extractText(block.todo?.elements || [])}`];
+  }
+  if (bt === 18) return ['---'];
+  if (bt === 19) return [`![image](${block.image?.token || ''})`];
+  return [];
+}
+
+function safePath(p: string): string {
+  return p.replace(/[<>:"|?*]/g, '_').split('/').map(s => s || '_').join(path.sep);
+}
+
 interface ExportTask {
   id: string;
   emitter: EventEmitter;
@@ -35,7 +231,8 @@ const tasks = new Map<string, ExportTask>();
 
 app.post('/api/export', async (req, res) => {
   const { url, accessCode, appId: reqAppId, appSecret: reqAppSecret, insertFirstHeading, renameToHeading, imageFolder = 'static' } = req.body;
-
+  const outputDir = req.body.outputDir || process.env.OUTPUT_DIR;
+  console.log('[DEBUG] outputDir:', outputDir);
   if (process.env.ACCESS_CODE && accessCode !== process.env.ACCESS_CODE) {
     return res.status(401).json({ error: 'Invalid Access Code. Please check your settings.' });
   }
@@ -44,8 +241,10 @@ app.post('/api/export', async (req, res) => {
     return res.status(400).json({ error: 'URL is required' });
   }
 
-  const appId = reqAppId || process.env.FEISHU_APP_ID;
-  const appSecret = reqAppSecret || process.env.FEISHU_APP_SECRET;
+  const appId = process.env.FEISHU_APP_ID || reqAppId;
+  const appSecret = process.env.FEISHU_APP_SECRET || reqAppSecret;
+  console.log('[DEBUG] appId:', appId ? `${appId.substring(0, 10)}...` : 'NULL');
+  console.log('[DEBUG] appSecret:', appSecret ? `${appSecret.substring(0, 5)}...` : 'NULL');
 
   if (!appId || !appSecret) {
     return res.status(500).json({ error: 'Feishu App ID and App Secret are not configured. Please set them in Settings.' });
@@ -106,56 +305,98 @@ app.post('/api/export', async (req, res) => {
         });
       });
 
-      emitter.emit('log', '🚀 Starting download from Feishu...');
-      // Step 2: Download document using spawn for real-time logs
-      const args = ['dl', '-o', outDir];
+      // Step 2: Get doc list, then download each doc with feishu2md (per-doc timeout), API fallback for failures
+      const isWiki = url.includes('/wiki/space') || url.includes('/wiki/settings');
       const isFolder = url.includes('/folder/');
-      const isWikiSettings = url.includes('/wiki/settings') || url.includes('/wiki/space');
-      const isWikiPage = !isWikiSettings && url.includes('/wiki/');
+      const isSingleDoc = !isWiki && !isFolder;
 
-      if (isWikiPage) {
-        emitter.emit('error', '知识库导出需要使用知识库分享链接，而非其中的单篇文章链接。\n请在飞书打开知识库 → 点击左下角 "分享知识库" → 开启"将知识库发布到互联网" → 复制链接（格式为 /wiki/space/XXXXXXXX）。');
-        return;
-      }
+      let feishu2mdCount = 0;
+      let apiCount = 0;
 
-      if (isFolder) {
-        args.push('--batch');
-      } else if (isWikiSettings) {
-        args.push('--wiki');
-      }
-      
-      let finalUrl = url;
-      if (finalUrl.includes('/wiki/space/')) {
-        finalUrl = finalUrl.replace('/wiki/space/', '/wiki/settings/');
-      }
-      args.push(finalUrl);
-
-      await new Promise((resolve, reject) => {
-        const child = spawn(feishu2mdPath, args, { 
-          cwd: outDir,  // feishu2md --wiki ignores -o and uses CWD instead
-          env: { ...process.env, HOME: tempDir, XDG_CONFIG_HOME: tempDir } 
-        });
-
-        child.stdout.on('data', (data) => {
-          const lines = data.toString().split('\n').filter(Boolean);
-          lines.forEach((line: string) => emitter.emit('log', stripAnsi(line)));
-        });
-
-        child.stderr.on('data', (data) => {
-          const lines = data.toString().split('\n').filter(Boolean);
-          lines.forEach((line: string) => emitter.emit('log', stripAnsi(line)));
-        });
-
-        child.on('close', (code) => {
-          if (code === 0) {
-            resolve(null);
-          } else {
-            reject(new Error(`feishu2md exited with code ${code}`));
+      if (isSingleDoc) {
+        // Single document — just use feishu2md directly
+        emitter.emit('log', '🚀 Downloading single document...');
+        const ok = await runFeishu2md(feishu2mdPath, url, outDir, tempDir, 30_000, emitter);
+        if (ok) {
+          feishu2mdCount = 1;
+          emitter.emit('log', '✅ Downloaded via feishu2md');
+        } else {
+          emitter.emit('log', '⚠️ feishu2md failed, trying API fallback...');
+          // Extract doc ID from URL for API fallback
+          const docIdMatch = url.match(/\/(?:docx|doc)\/([a-zA-Z0-9]+)/);
+          if (docIdMatch) {
+            const fallbackAppId = process.env.FEISHU_APP_ID || appId;
+            const fallbackAppSecret = process.env.FEISHU_APP_SECRET || appSecret;
+            const apiToken = await getAppAccessToken(fallbackAppId, fallbackAppSecret);
+            const result = await downloadDocViaApi(apiToken, docIdMatch[1], 'document');
+            if (result) {
+              const filePath = path.join(outDir, `${docIdMatch[1]}.md`);
+              fs.writeFileSync(filePath, result.markdown, 'utf8');
+              for (const imgToken of result.imageTokens) {
+                await downloadImage(apiToken, imgToken, path.join(outDir, 'static', `${imgToken}.png`));
+              }
+              apiCount = 1;
+              emitter.emit('log', '✅ Downloaded via API fallback');
+            }
           }
-        });
-      });
+        }
+      } else {
+        // Wiki space or folder — get doc list, try feishu2md per doc
+        const spaceIdMatch = url.match(/\/wiki\/(?:space|settings)\/(\d+)/);
+        if (!spaceIdMatch) {
+          emitter.emit('error', '无法识别知识库 ID，请检查链接格式。');
+          return;
+        }
+        const spaceId = spaceIdMatch[1];
+        const fallbackAppId = process.env.FEISHU_APP_ID || appId;
+        const fallbackAppSecret = process.env.FEISHU_APP_SECRET || appSecret;
+        const apiToken = await getAppAccessToken(fallbackAppId, fallbackAppSecret);
 
-      emitter.emit('log', '✨ Download complete. Processing markdown files...');
+        emitter.emit('log', `🔍 Scanning wiki space ${spaceId}...`);
+        const allDocs = await listWikiDocs(apiToken, spaceId);
+        emitter.emit('log', `📋 Found ${allDocs.length} docs, starting download...`);
+
+        for (let i = 0; i < allDocs.length; i++) {
+          const doc = allDocs[i];
+          const docUrl = `https://my.feishu.cn/docx/${doc.objToken}`;
+          emitter.emit('log', `[${i + 1}/${allDocs.length}] ${doc.path}`);
+
+          // Create subdirectory for this doc's path
+          const parts = doc.path.split('/');
+          const safeParts = parts.map(p => p.replace(/[<>:"|?*]/g, '_') || '_');
+          const docDir = path.join(outDir, ...safeParts.slice(0, -1));
+          fs.mkdirSync(docDir, { recursive: true });
+
+          // Try feishu2md first (15s timeout per doc)
+          const ok = await runFeishu2md(feishu2mdPath, docUrl, docDir, tempDir, 15_000, emitter);
+          if (ok) {
+            feishu2mdCount++;
+            continue;
+          }
+
+          // feishu2md failed — use API fallback
+          emitter.emit('log', `  ↳ feishu2md failed, trying API...`);
+          const result = await downloadDocViaApi(apiToken, doc.objToken, doc.title);
+          if (result) {
+            const filePath = path.join(outDir, ...safeParts) + '.md';
+            fs.mkdirSync(path.dirname(filePath), { recursive: true });
+            // Replace image tokens with local paths and download images
+            let md = result.markdown;
+            for (const imgToken of result.imageTokens) {
+              const imgFilename = `${imgToken}.png`;
+              const imgRelPath = `./static/${imgFilename}`;
+              md = md.replace(new RegExp(`!\\[image\\]\\(${imgToken}\\)`, 'g'), `![image](${imgRelPath})`);
+              await downloadImage(apiToken, imgToken, path.join(path.dirname(filePath), 'static', imgFilename));
+            }
+            fs.writeFileSync(filePath, md, 'utf8');
+            apiCount++;
+          }
+        }
+
+        emitter.emit('log', `📊 Done: ${feishu2mdCount} via feishu2md, ${apiCount} via API`);
+      }
+
+      emitter.emit('log', '📝 Processing markdown files...');
 
       // Step 2.5: Fix absolute image paths in Markdown files and handle First Heading
       try {
@@ -430,7 +671,33 @@ app.post('/api/export', async (req, res) => {
         throw new Error('No files were downloaded. Please check the URL and permissions.');
       }
 
-      // Step 3: Zip the output directory
+      // If outputDir is specified, copy files directly instead of zipping
+      if (outputDir) {
+        const targetDir = outputDir;
+        fs.mkdirSync(targetDir, { recursive: true });
+
+        function copyRecursive(src: string, dest: string) {
+          const entries = fs.readdirSync(src, { withFileTypes: true });
+          for (const entry of entries) {
+            const srcPath = path.join(src, entry.name);
+            const destPath = path.join(dest, entry.name);
+            if (entry.isDirectory()) {
+              fs.mkdirSync(destPath, { recursive: true });
+              copyRecursive(srcPath, destPath);
+            } else {
+              fs.copyFileSync(srcPath, destPath);
+            }
+          }
+        }
+
+        copyRecursive(outDir, targetDir);
+        const fileCount = fs.readdirSync(outDir).length;
+        emitter.emit('log', `✅ Export complete! ${fileCount} items saved to ${targetDir}`);
+        emitter.emit('complete');
+        return;
+      }
+
+      // Zip and stream for browser download
       const output = fs.createWriteStream(zipPath);
       const archive = archiver('zip', { zlib: { level: 9 } });
 
@@ -443,10 +710,10 @@ app.post('/api/export', async (req, res) => {
       });
 
       emitter.emit('log', '✅ Export complete! Preparing download...');
-      
+
       // Stream the zip file in chunks to avoid string length limits and multi-instance issues
       const stream = fs.createReadStream(zipPath, { highWaterMark: 1024 * 1024 }); // 1MB chunks
-      
+
       stream.on('data', (chunk: Buffer) => {
         emitter.emit('chunk', chunk.toString('base64'));
       });

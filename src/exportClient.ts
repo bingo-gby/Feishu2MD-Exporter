@@ -128,11 +128,16 @@ function createWebExportClient(fetchImpl: FetchImpl): ExportClient {
 
         eventSource.addEventListener('complete', () => {
           eventSource.close();
-          try {
-            downloadZip(chunks);
+          if (chunks.length > 0) {
+            try {
+              downloadZip(chunks);
+              resolve({});
+            } catch (error) {
+              reject(error);
+            }
+          } else {
+            // Files saved directly to local directory (no zip)
             resolve({});
-          } catch (error) {
-            reject(error);
           }
         });
 
